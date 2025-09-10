@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Event Layout Planner</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- html2canvas library CDN: Converts HTML elements to images -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            touch-action: none; /* Prevents scrolling on mobile */
+        }
+        body.is-cloning {
+            cursor: copy;
+        }
+
+        /* Grid background style */
+        #layout-area {
+            background-color: #f7fafc;
+            background-image:
+                linear-gradient(rgba(0, 0, 0, 0.1) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 0, 0, 0.1) 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+
+        /* Base container styles */
+        .item-container {
+            position: absolute;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: grab;
+        }
+        .item-container:active {
+            cursor: grabbing;
+            z-index: 1000;
+        }
+        
+        /* Selected Item Style */
+        .item-container.is-selected .item-body {
+            outline: 3px solid #3b82f6; /* blue-500 */
+            outline-offset: 4px;
+        }
+
+        .table-container { width: 160px; height: 160px; }
+        .chair-container { width: 50px; height: 50px; }
+        .coffee-container { width: 70px; height: 90px; }
+        .display-board-container { width: 40px; height: 140px; }
+        
+        .is-cloning-source {
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
+            50% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+        }
+
+        .item-body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: 500;
+            color: white;
+            user-select: none;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: box-shadow 0.2s, outline 0.2s;
+            pointer-events: none;
+        }
+        
+        .item-container:active .item-body {
+            box-shadow: 0 10px 15px rgba(0,0,0,0.2);
+        }
+
+        .table-rect { width: 60px; height: 120px; border-radius: 8px; background-color: #50E3C2; }
+        .chair-item { width: 30px; height: 30px; background-color: #374151; border-radius: 50%; }
+        .display-board-item { width: 20px; height: 120px; background-color: #9333ea; border-radius: 4px; }
+        .coffee-item {
+            width: 50px; height: 70px; background-color: #7c2d12; border-radius: 4px;
+            flex-direction: column; font-size: 11px; text-align: center; line-height: 1.2;
+        }
+        
+        .delete-btn {
+            position: absolute; width: 24px; height: 24px; background-color: #ef4444; color: white;
+            border-radius: 50%; display: flex; justify-content: center; align-items: center;
+            cursor: pointer; font-size: 16px; font-weight: bold; line-height: 1;
+            opacity: 0; transition: opacity 0.2s, transform 0.2s; transform: scale(0.8);
+            pointer-events: none; z-index: 10;
+        }
+
+        .table-container .delete-btn { top: 15px; right: 15px; }
+        .chair-container .delete-btn, .coffee-container .delete-btn, .display-board-container .delete-btn {
+            top: -4px; right: -4px; width: 20px; height: 20px; font-size: 14px;
+        }
+
+        .rotate-handle {
+            position: absolute; bottom: 15px; left: 50%; transform: translateX(-50%);
+            width: 24px; height: 24px; background-color: #3b82f6; color: white;
+            border-radius: 50%; display: flex; justify-content: center; align-items: center;
+            cursor: grabbing; font-size: 16px; opacity: 0; transition: opacity 0.2s;
+            pointer-events: none; z-index: 10;
+        }
+
+        .item-container:hover .delete-btn,
+        .item-container:hover .rotate-handle {
+            opacity: 1; transform: scale(1); pointer-events: auto;
+        }
+        .table-container:hover .rotate-handle,
+        .display-board-container:hover .rotate-handle {
+            transform: scale(1) translateX(-50%);
+        }
+        
+        .item-container.is-active .delete-btn,
+        .item-container.is-active .rotate-handle {
+            opacity: 0; pointer-events: none;
+        }
+        
+        .guide-line {
+            position: absolute; background-color: #38bdf8;
+            display: none; z-index: 9998;
+        }
+        #guide-x { width: 1px; }
+        #guide-y { height: 1px; }
+
+        /* Selection Box */
+        #selection-box {
+            position: absolute;
+            border: 2px dashed #0ea5e9; /* sky-500 */
+            background-color: rgba(14, 165, 233, 0.2);
+            display: none;
+            z-index: 9999;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex flex-col items-center p-4 md:p-8 min-h-screen">
+
+    <div class="w-full max-w-7xl">
+        <!-- Header & Control Panel -->
+        <header class="bg-white rounded-lg shadow-md p-4 mb-6">
+            <h1 class="text-2xl md:text-3xl font-bold text-gray-800 text-center mb-4">Event Layout Planner</h1>
+            <div class="flex flex-wrap justify-center items-center gap-3">
+                <button onclick="addItem('table-rect')" class="bg-teal-500 hover:bg-teal-600 text-white font-bold py-2 px-4 rounded-lg shadow transition-transform transform hover:scale-105">+ Table</button>
+                <button onclick="addItem('chair')" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow transition-transform transform hover:scale-105">+ Chair</button>
+                <button onclick="addItem('coffee-machine')" class="bg-orange-900 hover:bg-orange-950 text-white font-bold py-2 px-4 rounded-lg shadow transition-transform transform hover:scale-105">+ Coffee Machine</button>
+                <button onclick="addItem('display-board')" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-4 rounded-lg shadow transition-transform transform hover:scale-105">+ Display Board</button>
+                <button onclick="exportLayout()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow transition-transform transform hover:scale-105">Save Layout as Image</button>
+                <button onclick="clearAll()" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg shadow transition-transform transform hover:scale-105">Clear All</button>
+            </div>
+        </header>
+
+        <!-- Layout Area -->
+        <main id="layout-container" class="bg-white rounded-lg shadow-lg p-2 md:p-4 overflow-hidden">
+            <div id="layout-area" class="relative w-full h-[175vh] border-2 border-dashed border-gray-300 rounded-md">
+                <!-- Stage -->
+                <div class="absolute top-4 left-1/2 -translate-x-1/2 w-3/5 h-16 bg-gray-700 text-white flex items-center justify-center text-xl font-bold rounded-md shadow-inner">
+                    S T A G E
+                </div>
+                <!-- Item Counts -->
+                <div id="item-counts" class="absolute top-4 right-4 bg-white/80 backdrop-blur-sm text-gray-800 font-semibold p-3 rounded-lg text-sm shadow-md z-10 space-y-1">
+                    <!-- Counts will be dynamically inserted here by JavaScript -->
+                </div>
+                <!-- Guide Lines -->
+                <div id="guide-x" class="guide-line"></div>
+                <div id="guide-y" class="guide-line"></div>
+                <!-- Selection Box -->
+                <div id="selection-box"></div>
+            </div>
+        </main>
+        
+        <!-- Instructions -->
+        <footer class="text-center mt-4 text-gray-600 space-y-1">
+            <p>Add items and drag to move. Long-press an item and drag to clone it. Hover to delete (X) or rotate (⟳).</p>
+            <p class="font-semibold">Drag on empty space to select multiple items. Hold Shift and click to add/remove from selection.</p>
+            <p class="font-semibold">Press the 'Delete' key to remove all selected items.</p>
+        </footer>
+    </div>
+
+    <script>
+        const layoutArea = document.getElementById('layout-area');
+        const guideX = document.getElementById('guide-x');
+        const guideY = document.getElementById('guide-y');
+        const selectionBox = document.getElementById('selection-box');
+        
+        let activeContainer = null;
+        let action = null;
+        let offsetX, offsetY, centerX, centerY;
+        
+        let longPressTimer = null;
+        const LONG_PRESS_DURATION = 400;
+        let cloneSource = null;
+        let lastClonePosition = { x: 0, y: 0 };
+        let startMousePos = { x: 0, y: 0 };
+        const DRAG_THRESHOLD = 10;
+        const SNAP_THRESHOLD = 6;
+        
+        let selectedItems = new Set();
+        let isMarqueeSelecting = false;
+        let marqueeStartPos = { x: 0, y: 0 };
+        let dragOrigins = new Map();
+
+        // --- Selection Functions ---
+        function addToSelection(item) {
+            if (!item) return;
+            selectedItems.add(item);
+            item.classList.add('is-selected');
+        }
+
+        function removeFromSelection(item) {
+            if (!item) return;
+            selectedItems.delete(item);
+            item.classList.remove('is-selected');
+        }
+
+        function toggleSelection(item) {
+            if (selectedItems.has(item)) {
+                removeFromSelection(item);
+            } else {
+                addToSelection(item);
+            }
+        }
+        
+        function clearSelection() {
+            selectedItems.forEach(item => item.classList.remove('is-selected'));
+            selectedItems.clear();
+        }
+
+        // --- Item Creation ---
+        function createItemContainer(type) {
+            const container = document.createElement('div');
+            container.classList.add('item-container');
+            const itemBody = document.createElement('div');
+            itemBody.classList.add('item-body');
+            const deleteBtn = document.createElement('div');
+            deleteBtn.classList.add('delete-btn');
+            deleteBtn.innerHTML = '&times;';
+            deleteBtn.addEventListener('mousedown', (e) => {
+                e.stopPropagation();
+                container.remove();
+                removeFromSelection(container);
+                updateItemCounts();
+            });
+            container.appendChild(itemBody);
+            container.appendChild(deleteBtn);
+            let rotateHandle;
+            switch (type) {
+                case 'table-rect':
+                    container.classList.add('table-container');
+                    itemBody.classList.add('table-rect');
+                    itemBody.dataset.rotation = '0';
+                    break;
+                case 'chair':
+                    container.classList.add('chair-container');
+                    itemBody.classList.add('chair-item');
+                    break;
+                case 'coffee-machine':
+                    container.classList.add('coffee-container');
+                    itemBody.classList.add('coffee-item');
+                    itemBody.innerHTML = 'Coffee<br>Machine';
+                    break;
+                case 'display-board':
+                    container.classList.add('display-board-container');
+                    itemBody.classList.add('display-board-item');
+                    itemBody.dataset.rotation = '0';
+                    break;
+            }
+            if (itemBody.dataset.rotation !== undefined) {
+                rotateHandle = document.createElement('div');
+                rotateHandle.classList.add('rotate-handle');
+                rotateHandle.innerHTML = '&#8635;';
+                container.appendChild(rotateHandle);
+            }
+            container.addEventListener('mousedown', onItemMouseDown);
+            return container;
+        }
+
+        function addItem(type, x, y, rotation) {
+            const container = createItemContainer(type);
+            if (x === undefined || y === undefined) {
+                const rect = container.getBoundingClientRect();
+                x = (layoutArea.clientWidth / 2) - (rect.width / 2);
+                y = (layoutArea.clientHeight / 2) - (rect.height / 2);
+            }
+            container.style.left = `${x}px`;
+            container.style.top = `${y}px`;
+            if (rotation !== undefined) {
+                const itemBody = container.querySelector('.item-body');
+                if(itemBody && itemBody.dataset.rotation !== undefined) {
+                    itemBody.style.transform = `rotate(${rotation}deg)`;
+                    itemBody.dataset.rotation = rotation;
+                }
+            }
+            layoutArea.appendChild(container);
+            updateItemCounts();
+            return container;
+        }
+
+        function clearAll() {
+            const items = layoutArea.querySelectorAll('.item-container');
+            items.forEach(item => item.remove());
+            clearSelection();
+            updateItemCounts();
+        }
+
+        // --- Event Handlers ---
+        layoutArea.addEventListener('mousedown', onLayoutMouseDown);
+        document.addEventListener('keydown', onKeyDown);
+
+        function onKeyDown(e) {
+            // Prevent browser search or other shortcuts
+            if (e.target !== document.body && e.target.tagName !== 'BUTTON') return;
+
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (selectedItems.size > 0) {
+                    e.preventDefault(); // Stop backspace from navigating back
+                    selectedItems.forEach(item => {
+                        item.remove();
+                    });
+                    clearSelection();
+                    updateItemCounts();
+                }
+            }
+        }
+
+        function onLayoutMouseDown(e) {
+            if (e.target !== layoutArea) return;
+            clearSelection();
+            isMarqueeSelecting = true;
+            const layoutRect = layoutArea.getBoundingClientRect();
+            marqueeStartPos.x = e.clientX - layoutRect.left;
+            marqueeStartPos.y = e.clientY - layoutRect.top;
+            selectionBox.style.left = `${marqueeStartPos.x}px`;
+            selectionBox.style.top = `${marqueeStartPos.y}px`;
+            selectionBox.style.width = '0px';
+            selectionBox.style.height = '0px';
+            selectionBox.style.display = 'block';
+
+            document.addEventListener('mousemove', onMarqueeMove);
+            document.addEventListener('mouseup', onMarqueeUp);
+        }
+
+        function onMarqueeMove(e) {
+            if (!isMarqueeSelecting) return;
+            const layoutRect = layoutArea.getBoundingClientRect();
+            const currentX = e.clientX - layoutRect.left;
+            const currentY = e.clientY - layoutRect.top;
+
+            const x = Math.min(marqueeStartPos.x, currentX);
+            const y = Math.min(marqueeStartPos.y, currentY);
+            const width = Math.abs(currentX - marqueeStartPos.x);
+            const height = Math.abs(currentY - marqueeStartPos.y);
+
+            selectionBox.style.left = `${x}px`;
+            selectionBox.style.top = `${y}px`;
+            selectionBox.style.width = `${width}px`;
+            selectionBox.style.height = `${height}px`;
+
+            const allItems = document.querySelectorAll('.item-container');
+            allItems.forEach(item => {
+                const itemRect = item.getBoundingClientRect();
+                const itemLeft = item.offsetLeft;
+                const itemTop = item.offsetTop;
+                if (itemLeft < x + width && itemLeft + itemRect.width > x &&
+                    itemTop < y + height && itemTop + itemRect.height > y) {
+                    addToSelection(item);
+                } else if (!e.shiftKey) { // Do not deselect if shift is held
+                    removeFromSelection(item);
+                }
+            });
+        }
+
+        function onMarqueeUp() {
+            isMarqueeSelecting = false;
+            selectionBox.style.display = 'none';
+            document.removeEventListener('mousemove', onMarqueeMove);
+            document.removeEventListener('mouseup', onMarqueeUp);
+        }
+
+        function onItemMouseDown(e) {
+            e.preventDefault();
+            e.stopPropagation(); // Prevent layout mousedown from firing
+            
+            const targetItem = e.currentTarget;
+            if (e.shiftKey) {
+                toggleSelection(targetItem);
+                return;
+            }
+
+            if (!selectedItems.has(targetItem)) {
+                clearSelection();
+                addToSelection(targetItem);
+            }
+            
+            activeContainer = targetItem;
+            const target = e.target;
+            const event = e.type.startsWith('touch') ? e.touches[0] : e;
+            startMousePos = { x: event.clientX, y: event.clientY };
+            
+            if (target.classList.contains('rotate-handle')) {
+                action = 'rotate';
+                activeContainer.classList.add('is-active');
+                startRotation(e);
+            } else {
+                longPressTimer = setTimeout(() => {
+                    action = 'clone';
+                    cloneSource = activeContainer;
+                    cloneSource.classList.add('is-cloning-source');
+                    document.body.classList.add('is-cloning');
+                    const rect = cloneSource.getBoundingClientRect();
+                    const layoutRect = layoutArea.getBoundingClientRect();
+                    lastClonePosition = {
+                        x: rect.left - layoutRect.left + rect.width / 2,
+                        y: rect.top - layoutRect.top + rect.height / 2
+                    };
+                }, LONG_PRESS_DURATION);
+            }
+
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+        }
+
+        function onMouseMove(e) {
+            if (!activeContainer) return;
+            e.preventDefault();
+
+            if (!action) {
+                const event = e.type.startsWith('touch') ? e.touches[0] : e;
+                const dx = event.clientX - startMousePos.x;
+                const dy = event.clientY - startMousePos.y;
+                if (Math.sqrt(dx * dx + dy * dy) > DRAG_THRESHOLD) {
+                    clearTimeout(longPressTimer);
+                    action = 'drag';
+                    activeContainer.classList.add('is-active');
+                    startDrag(e);
+                }
+            }
+            
+            if (action === 'drag') drag(e);
+            else if (action === 'rotate') rotate(e);
+            else if (action === 'clone') cloneStamp(e);
+        }
+
+        function onMouseUp() {
+            clearTimeout(longPressTimer);
+            if (cloneSource) {
+                cloneSource.classList.remove('is-cloning-source');
+                cloneSource = null;
+            }
+            if (activeContainer) {
+                 activeContainer.classList.remove('is-active');
+            }
+            
+            document.body.classList.remove('is-cloning');
+            activeContainer = null;
+            action = null;
+            hideGuides();
+
+            document.removeEventListener('mousemove', onMouseMove);
+            document.removeEventListener('mouseup', onMouseUp);
+        }
+        
+        function startDrag(e) {
+            const event = e.type.startsWith('touch') ? e.touches[0] : e;
+            startMousePos = { x: event.clientX, y: event.clientY };
+            dragOrigins.clear();
+            selectedItems.forEach(item => {
+                dragOrigins.set(item, { x: item.offsetLeft, y: item.offsetTop });
+            });
+        }
+
+        function drag(e) {
+            const event = e.type.startsWith('touch') ? e.touches[0] : e;
+            const dx = event.clientX - startMousePos.x;
+            const dy = event.clientY - startMousePos.y;
+            
+            const activeOrigin = dragOrigins.get(activeContainer);
+            if (!activeOrigin) return;
+
+            const proposedPos = { x: activeOrigin.x + dx, y: activeOrigin.y + dy };
+            const snappedPos = snapAndGuide(activeContainer, proposedPos);
+            const snapDx = snappedPos.x - proposedPos.x;
+            const snapDy = snappedPos.y - proposedPos.y;
+
+            selectedItems.forEach(item => {
+                const origin = dragOrigins.get(item);
+                if (origin) {
+                    const finalX = origin.x + dx + snapDx;
+                    const finalY = origin.y + dy + snapDy;
+                    item.style.left = `${finalX}px`;
+                    item.style.top = `${finalY}px`;
+                }
+            });
+        }
+
+        function startRotation(e) {
+            const rect = activeContainer.getBoundingClientRect();
+            centerX = rect.left + rect.width / 2;
+            centerY = rect.top + rect.height / 2;
+        }
+
+        function rotate(e) {
+            let event = e.type.startsWith('touch') ? e.touches[0] : e;
+            const deltaX = event.clientX - centerX;
+            const deltaY = event.clientY - centerY;
+            const angle = Math.atan2(deltaY, deltaX) * (180 / Math.PI) + 90; 
+            const rotatableItem = activeContainer.querySelector('.item-body[data-rotation]');
+            if (rotatableItem) {
+                rotatableItem.style.transform = `rotate(${angle}deg)`;
+                rotatableItem.dataset.rotation = angle;
+            }
+        }
+
+        function cloneStamp(e) {
+            const event = e.type.startsWith('touch') ? e.touches[0] : e;
+            const layoutRect = layoutArea.getBoundingClientRect();
+            const currentPos = {
+                x: event.clientX - layoutRect.left,
+                y: event.clientY - layoutRect.top
+            };
+
+            const dx = currentPos.x - lastClonePosition.x;
+            const dy = currentPos.y - lastClonePosition.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            const itemBody = cloneSource.querySelector('.item-body');
+            const cloneSpacing = Math.max(itemBody.offsetWidth, itemBody.offsetHeight) + 10;
+
+            if (distance > cloneSpacing) {
+                let type;
+                if(cloneSource.classList.contains('table-container')) type = 'table-rect';
+                else if(cloneSource.classList.contains('chair-container')) type = 'chair';
+                else if(cloneSource.classList.contains('coffee-container')) type = 'coffee-machine';
+                else if(cloneSource.classList.contains('display-board-container')) type = 'display-board';
+                if (!type) return;
+
+                const directionX = dx / distance;
+                const directionY = dy / distance;
+
+                const newCenterPos = {
+                    x: lastClonePosition.x + directionX * cloneSpacing,
+                    y: lastClonePosition.y + directionY * cloneSpacing
+                };
+
+                const rotation = itemBody.dataset.rotation;
+                const x = newCenterPos.x - cloneSource.offsetWidth / 2;
+                const y = newCenterPos.y - cloneSource.offsetHeight / 2;
+                const snappedPos = snapAndGuide(null, {x, y}, {w: cloneSource.offsetWidth, h: cloneSource.offsetHeight});
+                const newItem = addItem(type, snappedPos.x, snappedPos.y, rotation);
+                lastClonePosition = { 
+                    x: snappedPos.x + newItem.offsetWidth / 2, 
+                    y: snappedPos.y + newItem.offsetHeight / 2
+                };
+            }
+        }
+        
+        function hideGuides() {
+            guideX.style.display = 'none';
+            guideY.style.display = 'none';
+        }
+
+        function snapAndGuide(movingItem, proposedPos, dimensions) {
+            hideGuides();
+            const allItems = [...layoutArea.querySelectorAll('.item-container')];
+            let snappedPos = { ...proposedPos };
+            const movingItemRect = movingItem ? movingItem.getBoundingClientRect() : { width: dimensions.w, height: dimensions.h };
+            const movingCenter = { x: proposedPos.x + movingItemRect.width / 2, y: proposedPos.y + movingItemRect.height / 2 };
+            let snappedX = false, snappedY = false;
+
+            for (const staticItem of allItems) {
+                if (staticItem === movingItem || selectedItems.has(staticItem)) continue;
+                const staticRect = staticItem.getBoundingClientRect();
+                const layoutRect = layoutArea.getBoundingClientRect();
+                const staticCenter = {
+                    x: staticRect.left - layoutRect.left + staticRect.width / 2,
+                    y: staticRect.top - layoutRect.top + staticRect.height / 2
+                };
+                if (!snappedX && Math.abs(movingCenter.x - staticCenter.x) < SNAP_THRESHOLD) {
+                    snappedPos.x = staticCenter.x - movingItemRect.width / 2;
+                    guideX.style.left = `${staticCenter.x}px`;
+                    guideX.style.top = `${Math.min(proposedPos.y, staticRect.top - layoutRect.top)}px`;
+                    guideX.style.height = `${Math.abs(proposedPos.y - (staticRect.top - layoutRect.top)) + Math.max(movingItemRect.height, staticRect.height)}px`;
+                    guideX.style.display = 'block';
+                    snappedX = true;
+                }
+                if (!snappedY && Math.abs(movingCenter.y - staticCenter.y) < SNAP_THRESHOLD) {
+                    snappedPos.y = staticCenter.y - movingItemRect.height / 2;
+                    guideY.style.top = `${staticCenter.y}px`;
+                    guideY.style.left = `${Math.min(proposedPos.x, staticRect.left - layoutRect.left)}px`;
+                    guideY.style.width = `${Math.abs(proposedPos.x - (staticRect.left - layoutRect.left)) + Math.max(movingItemRect.width, staticRect.width)}px`;
+                    guideY.style.display = 'block';
+                    snappedY = true;
+                }
+                if (snappedX && snappedY) break;
+            }
+            return snappedPos;
+        }
+
+        function updateItemCounts() {
+            const tableCount = layoutArea.querySelectorAll('.table-container').length;
+            const chairCount = layoutArea.querySelectorAll('.chair-container').length;
+            const coffeeCount = layoutArea.querySelectorAll('.coffee-container').length;
+            const boardCount = layoutArea.querySelectorAll('.display-board-container').length;
+            const countEl = document.getElementById('item-counts');
+            if (countEl) {
+                countEl.innerHTML = `
+                    <div class="flex justify-between gap-4"><span>Table:</span><span class="font-bold text-right">${tableCount}</span></div>
+                    <div class="flex justify-between"><span>Chair:</span><span class="font-bold text-right">${chairCount}</span></div>
+                    <div class="flex justify-between"><span>Coffee Machine:</span><span class="font-bold text-right">${coffeeCount}</span></div>
+                    <div class="flex justify-between"><span>Display Board:</span><span class="font-bold text-right">${boardCount}</span></div>
+                `;
+            }
+        }
+        
+        function exportLayout() {
+            clearSelection();
+            hideGuides();
+            const layoutContainer = document.getElementById('layout-container');
+            const allControls = layoutContainer.querySelectorAll('.delete-btn, .rotate-handle');
+            allControls.forEach(control => control.style.display = 'none');
+            const options = { scale: 2, backgroundColor: "#ffffff", useCORS: true };
+
+            html2canvas(layoutContainer, options).then(canvas => {
+                const imageURL = canvas.toDataURL('image/png');
+                const downloadLink = document.createElement('a');
+                downloadLink.href = imageURL;
+                downloadLink.download = 'event-layout.png';
+                document.body.appendChild(downloadLink);
+                downloadLink.click();
+                document.body.removeChild(downloadLink);
+            }).catch(err => {
+                console.error("Failed to create image:", err);
+                alert("An error occurred while creating the image. Please try again later.");
+            }).finally(() => {
+                allControls.forEach(control => control.style.display = '');
+            });
+        }
+        
+        updateItemCounts();
+    </script>
+</body>
+</html>
+
